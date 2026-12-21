@@ -7,6 +7,7 @@ mod sort;
 
 use notes::{Patch, Store};
 use serde::Deserialize;
+use sort::Kind;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
@@ -23,7 +24,7 @@ enum Op {
     View { q: String, kind: String },
     Read { id: String },
     /// Turns text into a checklist, or back into plain text.
-    List { text: String, on: bool },
+    List { text: String, on: bool, kind: String },
     /// `sync` is the gist's version, without this device's sync notes.
     File { sync: bool },
     Qr { text: String },
@@ -40,7 +41,7 @@ fn run(input: &[u8]) -> Result<Value, String> {
         Op::Load { file } => s.load(&file).map(|()| Value::Null),
         Op::Pull { file } => s.pull(&file).map(|(changed, behind)| json!({"changed": changed, "behind": behind})),
         Op::Pushed { file } => s.pushed(&file).map(|()| Value::Null),
-        Op::List { text, on } => Ok(Value::String(if on { list::make(&text) } else { list::plain(&text) })),
+        Op::List { text, on, kind } => Ok(Value::String(if on { list::make(&text, Kind::from_name(&kind)) } else { list::plain(&text) })),
         Op::Read { id } => Ok(s.read(&id)),
         Op::Put(patch) => {
             s.put(patch);

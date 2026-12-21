@@ -79,7 +79,8 @@ impl Store {
         // Always moves forward, even if this device's clock is behind the other one's.
         n.rev = p.now.max(n.rev + 1);
         if let Some(text) = p.text {
-            n.text = if new { list::auto(&text).unwrap_or(text) } else { text };
+            let picked = p.kind.as_deref().and_then(Kind::from_name);
+            n.text = if new { list::auto(&text, picked).unwrap_or(text) } else { text };
         }
         if let Some(kind) = p.kind {
             n.kind = Kind::from_name(&kind);

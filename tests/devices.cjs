@@ -128,6 +128,22 @@ const server = http.createServer((req, res) => {
   await pc.click('#tolist'); assert.equal(await shown(pc), 'DropMotion join screen should show a big code\ndesign it\nbuild it'); await pc.click('#close');
   await resync(pc);
 
+  // Picking a category first decides where a note goes and brings that category's tick boxes.
+  await phone.click('#kinds [data-k=shop]');
+  assert.equal(await phone.textContent('#save'), 'Save to Shopping');
+  if (shots) await phone.screenshot({ path: shots + '/category.png' });
+  await add(phone, 'gaffer tape, crash mat');
+  assert.ok((await phone.locator('.p').allTextContents()).includes('gaffer tape · crash mat'), 'stays in Shopping, as a list');
+  await phone.click('#kinds [data-k=todo]'); await add(phone, 'Trailer\nrecord\nedit');
+  await phone.click('#kinds [data-k=bug]'); await add(phone, 'milk'); assert.equal(await phone.locator('.m b').first().textContent(), 'Bug');
+  await phone.click('#kinds [data-k=all]'); assert.equal(await phone.textContent('#save'), 'Save note');
+  await resync(phone); await resync(pc);
+  assert.match(await pc.locator('li.n', { hasText: 'Trailer' }).innerText(), /To do · 0 of 2 ticked/);
+  for (const t of ['gaffer tape', 'Trailer', 'milk']) {
+    await pc.fill('#q', t); await pc.locator('li.n', { hasText: t }).first().locator('.open').click(); await pc.click('#del');
+  }
+  await pc.fill('#q', ''); await resync(pc); await resync(phone);
+
   // A long document: compact in the list, whole when opened, found by a word deep inside.
   const page = 'The knight walked on through the rain and said nothing at all.\n', long = 'Castle story\n\n' + page.repeat(25000) + 'Then the wyvern landed.';
   assert.ok(long.length > 1.5e6);

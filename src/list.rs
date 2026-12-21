@@ -22,16 +22,20 @@ pub fn progress(text: &str) -> (usize, usize) {
 }
 
 /// New shopping lists and multi-step to-dos become checklists by themselves.
-pub fn auto(text: &str) -> Option<String> {
+/// `picked` is the category the person chose, if they did; then there is less to guess.
+pub fn auto(text: &str, picked: Option<Kind>) -> Option<String> {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let short = lines.iter().all(|l| l.split_whitespace().count() <= 12);
-    let kind = sort::kind_of(text);
-    let listed = lines.len() >= 2 || (kind == Kind::Shop && text.contains(',') && sort::foods(text) >= 2);
-    (progress(text).1 == 0 && short && listed && matches!(kind, Kind::Shop | Kind::Todo)).then(|| make(text))
+    let several = match picked.unwrap_or_else(|| sort::kind_of(text)) {
+        Kind::Shop => picked.is_some() || (short && (lines.len() >= 2 || (text.contains(',') && sort::foods(text) >= 2))),
+        Kind::Todo => (picked.is_some() || short) && lines.len() >= 2,
+        _ => false,
+    };
+    (several && progress(text).1 == 0).then(|| make(text, picked))
 }
 
-pub fn make(text: &str) -> String {
-    let kind = sort::kind_of(text);
+pub fn make(text: &str, picked: Option<Kind>) -> String {
+    let kind = picked.unwrap_or_else(|| sort::kind_of(text));
     let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let mut title = None;
     if kind == Kind::Shop && lines.len() == 1 {
@@ -77,16 +81,30 @@ mod tests {
             ("enemies get stuck\nin the doors", None),
             ("Groceries\n[x] milk", None),
         ] {
-            assert_eq!(auto(text).as_deref(), list, "{text}");
+            assert_eq!(auto(text, None).as_deref(), list, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_picked_category_brings_its_tick_boxes() {
+        for (text, kind, list) in [
+            ("sandpaper", Kind::Shop, Some("Shopping list\n[ ] sandpaper")),
+            ("sandpaper, glue", Kind::Shop, Some("Shopping list\n[ ] sandpaper\n[ ] glue")),
+            ("buy milk\nbuy eggs", Kind::Shop, Some("Shopping list\n[ ] buy milk\n[ ] buy eggs")),
+            ("New trailer\nrecord\nedit", Kind::Todo, Some("New trailer\n[ ] record\n[ ] edit")),
+            ("dentist", Kind::Todo, None),
+            ("milk\neggs", Kind::Note, None),
+        ] {
+            assert_eq!(auto(text, Some(kind)).as_deref(), list, "{text}");
         }
     }
 
     #[test]
     fn by_hand_and_back() {
-        let list = make("Boss idea\n\nmodel\nanimate");
+        let list = make("Boss idea\n\nmodel\nanimate", None);
         assert_eq!(list, "Boss idea\n[ ] model\n[ ] animate");
         assert_eq!(plain(&list), "Boss idea\nmodel\nanimate");
-        assert_eq!(make("Boss idea"), "Boss idea\n[ ] ");
+        assert_eq!(make("Boss idea", None), "Boss idea\n[ ] ");
         assert_eq!(progress("a\n[x] b\n[ ] c\n[x] d"), (2, 3));
     }
 }

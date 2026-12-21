@@ -5,6 +5,15 @@ const $ = (id) => document.getElementById(id);
 const NOTES = 'catchall-notes', DRAFT = 'catchall-draft', PAGE = 200;
 const KINDS = { all: 'All', bug: 'Bugs', idea: 'Ideas', shop: 'Shopping', todo: 'To do', note: 'Notes', done: 'Done' };
 const ONE = { bug: 'Bug', idea: 'Idea', shop: 'Shopping', todo: 'To do', note: 'Note' };
+// What the writing box says for each category. Shopping and To do bring tick boxes (see src/list.rs).
+const WRITE = {
+  bug: ['What went wrong?', 'Goes in Bugs.'],
+  idea: ['What is the idea?', 'Goes in Ideas.'],
+  shop: ['What do you need to buy?', 'Goes in Shopping. Each line or comma becomes a tick box.'],
+  todo: ['What needs doing?', 'Goes in To do. Extra lines become tick boxes.'],
+  note: ['Anything worth keeping', 'Goes in Notes.'],
+};
+const AUTO = ['A bug, an idea, a shopping list…', 'Sorted for you. Or pick a category first.'];
 let kind = 'all', limit = PAGE, editing = null, view;
 
 // ---- Saving on this device ----
@@ -122,6 +131,11 @@ function draw() {
     b.setAttribute('aria-pressed', b.dataset.k === kind);
     b.lastChild.textContent = b.dataset.k === 'all' ? total : view.counts[b.dataset.k] || 0;
   }
+  const [hint, where] = WRITE[kind] ?? AUTO;
+  $('draft').placeholder = hint;
+  $('where').textContent = where;
+  $('save').textContent = WRITE[kind] ? `Save to ${KINDS[kind]}` : 'Save note';
+  $('save').style.setProperty('--c', WRITE[kind] ? `var(--${kind})` : 'var(--main)');
   const parts = [];
   let last;
   for (const n of view.notes.slice(0, limit)) {
@@ -165,9 +179,10 @@ $('add').onsubmit = (e) => {
   e.preventDefault();
   const text = $('draft').value.trim();
   if (!text) return $('draft').focus();
-  // Clear any search or filter, so the new note is always seen landing at the top.
-  $('q').value = ''; kind = 'all';
-  put(crypto.randomUUID(), { text });
+  // Clear any search, so the new note is always seen landing at the top.
+  $('q').value = '';
+  if (!WRITE[kind]) kind = 'all';
+  put(crypto.randomUUID(), { text, kind: WRITE[kind] ? kind : 'auto' });
   setDraft('');
   $('draft').focus();
 };
@@ -250,7 +265,7 @@ $('item').onclick = () => {
   r.scrollIntoView({ block: 'nearest' });
 };
 $('tolist').onclick = () => {
-  showText(core('list', { text: noteText(), on: !isList() }));
+  showText(core('list', { text: noteText(), on: !isList(), kind: $('kind').value }));
   keepEdit();
 };
 

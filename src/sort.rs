@@ -124,8 +124,10 @@ pub fn foods(text: &str) -> usize {
     words(&clean(text)).filter(|w| listed(FOOD, w)).count()
 }
 
+/// A heading like "Groceries" or "Shopping for Sunday", not an item like "buy milk".
 pub fn says_shopping(line: &str) -> bool {
-    words(&clean(line)).any(|w| listed(BUY, w))
+    let line = clean(line);
+    words(&line).any(|w| listed(BUY, w)) && words(&line).next() != Some("buy")
 }
 
 pub fn starts_with_task(line: &str) -> bool {
