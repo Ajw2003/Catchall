@@ -293,7 +293,9 @@ await store(false).catch((e) => {
   console.error('Opening saved notes failed:', e);
   warn('This browser would not open your saved notes. Do not rely on notes written here until this message is gone.');
 });
-$('draft').value = localStorage.getItem(DRAFT) || '';
+// Keep anything typed while the app was still loading.
+if ($('draft').value) setDraft($('draft').value); else $('draft').value = localStorage.getItem(DRAFT) || '';
+$('save').disabled = false;
 draw();
 tabs.onmessage = () => { keepEdit(); store(false).then(() => { draw(); refreshEdit(); }, console.error); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) keepEdit(); else draw(); });

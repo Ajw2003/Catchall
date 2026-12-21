@@ -11,6 +11,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Atkinson,system-ui,sans-serif}
 button,input,textarea,select{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--field);padding:8px 14px}
 button{cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
 ::placeholder{color:var(--soft);opacity:1}
 :focus-visible{outline:3px solid var(--main);outline-offset:2px}
 .main{background:var(--main);color:var(--on-main);border-color:var(--main);font-weight:700}

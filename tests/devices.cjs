@@ -51,6 +51,17 @@ const server = http.createServer((req, res) => {
   assert.deepEqual(await texts(off), ['written offline']);
   })();
 
+  // On a slow connection, words typed before the app is ready are kept, and Save waits.
+  const slow = (async () => {
+    const page = await (await browser.newContext(block)).newPage();
+    await page.route('**/catchall.wasm', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue(); });
+    await page.goto(url, { waitUntil: 'commit' });
+    await page.fill('#draft', 'typed early');
+    assert.ok(await page.isDisabled('#save'));
+    await page.click('#save');
+    assert.deepEqual(await texts(page), ['typed early']);
+  })();
+
   const pc = await open({ ...block, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
   assert.equal(await pc.evaluate(() => document.activeElement.id), 'draft', 'ready to type on open');
   for (const t of ['What if two spells could combine into a new one in PlunderSpell', 'Audition tape due tomorrow, two takes, plain background',
@@ -135,7 +146,7 @@ const server = http.createServer((req, res) => {
   await pc.waitForFunction(() => document.querySelectorAll('.t').length === 9);
   assert.ok((await files(pc)).some((k) => k.includes('damaged')));
 
-  await offline;
+  await offline; await slow;
   console.log('All device checks passed');
   await browser.close(); server.close();
 })().catch((e) => { console.error(e); process.exit(1); });
