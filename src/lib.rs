@@ -1,6 +1,7 @@
 //! All of Catchall's thinking: storing, merging, sorting and finding notes.
 //! The web page calls one function, `call`, with JSON in and JSON out.
 
+mod list;
 mod notes;
 mod sort;
 
@@ -21,6 +22,8 @@ enum Op {
     Put(Patch),
     View { q: String, kind: String },
     Read { id: String },
+    /// Turns text into a checklist, or back into plain text.
+    List { text: String, on: bool },
     /// `sync` is the gist's version, without this device's sync notes.
     File { sync: bool },
     Qr { text: String },
@@ -37,6 +40,7 @@ fn run(input: &[u8]) -> Result<Value, String> {
         Op::Load { file } => s.load(&file).map(|()| Value::Null),
         Op::Pull { file } => s.pull(&file).map(|(changed, behind)| json!({"changed": changed, "behind": behind})),
         Op::Pushed { file } => s.pushed(&file).map(|()| Value::Null),
+        Op::List { text, on } => Ok(Value::String(if on { list::make(&text) } else { list::plain(&text) })),
         Op::Read { id } => Ok(s.read(&id)),
         Op::Put(patch) => {
             s.put(patch);

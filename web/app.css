@@ -52,11 +52,15 @@ li.n{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:12px;align-i
 .n .m{display:block;font-size:14px;color:var(--soft)}
 .n .m b{color:var(--c)}
 .n .tick{padding:0;display:grid;place-items:center;border:0;background:none}
-.n .tick span{display:grid;place-items:center;width:28px;height:28px;border:2px solid var(--soft);border-radius:8px}
-.n .tick svg{width:18px;stroke-width:3;visibility:hidden}
+.tick span{display:grid;place-items:center;width:28px;height:28px;border:2px solid var(--soft);border-radius:8px}
+.tick svg{width:18px;stroke-width:3;visibility:hidden}
 .n.done .t{text-decoration:line-through;color:var(--soft)}
-.n.done .tick span{background:var(--soft);color:var(--bg)}
-.n.done .tick svg{visibility:visible}
+.done .tick span{background:var(--soft);color:var(--bg)}
+.done .tick svg{visibility:visible}
+progress{appearance:none;display:block;width:min(100%,220px);height:8px;margin-top:4px;border:0;border-radius:4px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:var(--c)}
+progress::-moz-progress-bar{background:var(--c)}
 #more{width:100%;margin-top:16px}
 #toast{position:fixed;inset:auto 16px max(16px,env(safe-area-inset-bottom));margin:auto;max-width:420px;display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:12px;z-index:2}
 #toast button{background:none;border-color:currentColor;font-weight:700}
@@ -64,7 +68,15 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:inherit;width:min(
 dialog::backdrop{background:#0d0c1ecc}
 #edit{width:min(860px,100vw - 24px);height:calc(100dvh - 24px)}
 #edit[open]{display:flex;flex-direction:column;gap:12px}
-#edit select{flex:1;max-width:260px}
+#edit select{flex:1 1 180px;order:1}
+#tolist[aria-pressed=true]{border:2px solid var(--main);font-weight:700}
+#items{flex:1;overflow:auto;overscroll-behavior:contain}
+#items textarea{field-sizing:content;outline-offset:-3px;border:0;font-size:18px;overflow:hidden}
+#lines>textarea:first-child{font-weight:700}
+.i{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start}
+.i .tick{border:0;background:none;padding:0;display:grid;place-items:center}
+.i.done textarea{text-decoration:line-through;color:var(--soft)}
+#item{margin:8px 0 8px 44px}
 #text{flex:1;field-sizing:fixed;font-size:18px;line-height:1.65;border:0;padding:8px 4px}
 @media(max-width:600px){#edit{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom))}}
 .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}

@@ -1,5 +1,6 @@
 //! Works out what a note is from its words. Plain rules, no AI, nothing leaves the device.
 
+use crate::list;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -64,7 +65,7 @@ const SHORT: usize = 240;
 
 /// The first line with anything on it.
 fn title(text: &str) -> &str {
-    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+    text.lines().map(|l| list::words(l).trim()).find(|l| !l.is_empty()).unwrap_or("")
 }
 
 /// The title and a preview: the lines after it or, in a search, the line that matched.
@@ -74,7 +75,7 @@ pub fn summary(text: &str, q: &str) -> (String, String) {
         let line = clean(line);
         q.split_whitespace().find_map(|w| line.find(w).map(|at| line[..at].chars().count()))
     };
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = text.lines().map(|l| list::words(l).trim()).filter(|l| !l.is_empty());
     let title = lines.next().unwrap_or("");
     let hit = [title].into_iter().chain(lines.clone()).find_map(|l| find(l).map(|at| (l, at)));
     let preview = match hit {
@@ -85,6 +86,10 @@ pub fn summary(text: &str, q: &str) -> (String, String) {
         }
         _ => {
             let mut out = String::new();
+            // A checklist previews what is still to do.
+            let left = |l: &&str| !l.is_empty() && *l != title;
+            let open: Vec<&str> = text.lines().filter_map(list::item).filter(|(on, _)| !on).map(|(_, l)| l).filter(left).collect();
+            let lines: Box<dyn Iterator<Item = &str>> = if open.is_empty() { Box::new(lines) } else { Box::new(open.into_iter()) };
             for l in lines {
                 if !out.is_empty() {
                     out.push_str(" \u{b7} ");
@@ -114,7 +119,21 @@ fn listed(list: &str, word: &str) -> bool {
     has(word) || word.strip_suffix('s').is_some_and(has) || word.strip_suffix("es").is_some_and(has)
 }
 
+/// How many food and household words are in the text.
+pub fn foods(text: &str) -> usize {
+    words(&clean(text)).filter(|w| listed(FOOD, w)).count()
+}
+
+pub fn says_shopping(line: &str) -> bool {
+    words(&clean(line)).any(|w| listed(BUY, w))
+}
+
+pub fn starts_with_task(line: &str) -> bool {
+    words(&clean(line)).next().is_some_and(|w| listed(TODO, w))
+}
+
 pub fn kind_of(text: &str) -> Kind {
+    let text = &list::plain(text);
     // In a long document almost any word turns up somewhere, so only its title counts.
     let long = words(text).nth(LONG).is_some();
     let text = clean(if long { title(text) } else { text });
@@ -215,6 +234,7 @@ mod tests {
         assert_eq!(title, "Chapter one");
         assert!(preview.starts_with("It was late. \u{b7} Rain") && preview.chars().count() < 600);
         assert!(summary(&doc, "dragon").1.contains("The Dragon woke."), "a search shows where it matched");
+        assert_eq!(summary("Food\n[x] milk\n[ ] eggs", ""), ("Food".into(), "eggs".into()), "what is left to get");
         assert_eq!(summary("one line", "line"), ("one line".into(), "".into()));
     }
 }

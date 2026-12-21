@@ -1,3 +1,4 @@
+use crate::list;
 use crate::sort::{self, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,6 +66,7 @@ pub struct Store {
 
 impl Store {
     pub fn put(&mut self, p: Patch) {
+        let new = !self.notes.contains_key(&p.id);
         let n = self.notes.entry(p.id.clone()).or_insert(Note {
             id: p.id,
             text: String::new(),
@@ -77,7 +79,7 @@ impl Store {
         // Always moves forward, even if this device's clock is behind the other one's.
         n.rev = p.now.max(n.rev + 1);
         if let Some(text) = p.text {
-            n.text = text;
+            n.text = if new { list::auto(&text).unwrap_or(text) } else { text };
         }
         if let Some(kind) = p.kind {
             n.kind = Kind::from_name(&kind);
@@ -194,8 +196,9 @@ impl Store {
             .map(|&i| {
                 let (n, k, topic) = &rows[i];
                 let (title, preview) = sort::summary(&n.text, q);
+                let (ticked, items) = list::progress(&n.text);
                 json!({"id": n.id, "title": title, "preview": preview, "at": n.at, "done": n.done,
-                       "kind": k.name(), "topic": topic})
+                       "kind": k.name(), "topic": topic, "ticked": ticked, "items": items})
             })
             .collect();
         json!({"notes": notes, "counts": counts, "close": close && !found.is_empty()})

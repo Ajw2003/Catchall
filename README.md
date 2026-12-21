@@ -12,6 +12,7 @@ you type ──> Rust core (sorts, finds, merges) ──> saved on this device
 ```
 
 - `src/sort.rs`: the word lists that decide what a note is. Add your own words here.
+- `src/list.rs`: checklists. In a note's text, `[ ] milk` is an item and `[x] milk` a ticked one.
 - `src/notes.rs`: notes, merging and searching. The newest copy of a note wins; if two devices changed the same text at once, both versions are kept.
 - `web/`: the page itself. JavaScript only draws the screen and talks to the browser and GitHub.
 

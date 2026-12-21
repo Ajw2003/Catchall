@@ -46,8 +46,9 @@
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 
 <dialog id="edit" aria-label="Edit note">
-  <div class="row"><button id="close" class="main" type="button" autofocus>Close</button><select id="kind" aria-label="Sorted as"></select><button id="del" type="button">Delete</button></div>
+  <div class="row"><button id="close" class="main" type="button" autofocus>Close</button><select id="kind" aria-label="Sorted as"></select><button id="tolist" type="button" aria-pressed="false">Checklist</button><button id="del" type="button">Delete</button></div>
   <textarea id="text" aria-label="Note" placeholder="The first line is the title"></textarea>
+  <div id="items" hidden><div id="lines"></div><button id="item" type="button">Add item</button></div>
 </dialog>
 
 <dialog id="link" aria-labelledby="link-h">

@@ -76,22 +76,36 @@ function group(at) {
 const when = (at) => new Date(at).toLocaleString(undefined, ['Today', 'Yesterday'].includes(group(at))
   ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short' });
 
+function tickBox(id, on, label) {
+  const tick = make('button', 'tick'), box = make('span');
+  tick.type = 'button';
+  tick.id = id;
+  tick.setAttribute('role', 'checkbox');
+  tick.setAttribute('aria-checked', on);
+  tick.setAttribute('aria-label', label);
+  box.append(icon('done'));
+  tick.append(box);
+  return tick;
+}
+
 function row(n) {
   const li = make('li', 'n' + (n.done ? ' done' : ''));
   li.style.setProperty('--c', `var(--${n.kind})`);
-  const badge = make('span', 'badge'), open = make('button', 'open'), tick = make('button', 'tick'), box = make('span');
+  const badge = make('span', 'badge'), open = make('button', 'open');
+  const tick = tickBox('t-' + n.id, n.done, 'Done: ' + n.title.slice(0, 60));
   badge.append(icon(n.kind));
   const meta = make('span', 'm');
-  meta.append(make('b', '', ONE[n.kind]), [n.topic && ` · ${n.topic}`, ` · ${when(n.at)}`].filter(Boolean).join(''));
+  meta.append(make('b', '', ONE[n.kind]), [n.items && ` · ${n.ticked} of ${n.items} ticked`, n.topic && ` · ${n.topic}`, ` · ${when(n.at)}`].filter(Boolean).join(''));
   open.append(make('span', 't', n.title), make('span', 'p', n.preview), meta);
+  if (n.items) {
+    const bar = make('progress');
+    bar.max = n.items;
+    bar.value = n.ticked;
+    bar.setAttribute('aria-hidden', 'true'); // the words beside it say the same
+    open.append(bar);
+  }
   open.id = 'o-' + n.id;
   open.onclick = () => openNote(n.id);
-  tick.id = 't-' + n.id;
-  tick.setAttribute('role', 'checkbox');
-  tick.setAttribute('aria-checked', n.done);
-  tick.setAttribute('aria-label', 'Done: ' + n.title.slice(0, 60));
-  box.append(icon('done'));
-  tick.append(box);
   tick.onclick = () => {
     put(n.id, { done: !n.done });
     toast(n.done ? 'Back on the list' : 'Done', () => put(n.id, { done: n.done }));
@@ -125,7 +139,8 @@ function draw() {
 }
 
 let toastTimer;
-function toast(text, undo) {
+function toast(text, undo, label = 'Undo') {
+  $('toast').lastChild.textContent = label;
   $('toast').firstChild.textContent = text;
   $('toast').lastChild.hidden = !undo;
   $('toast').lastChild.onclick = () => { $('toast').hidden = true; undo(); };
@@ -159,10 +174,90 @@ $('add').onsubmit = (e) => {
 
 // ---- Reading and changing a note ----
 
+// A checklist shows as rows: each item, and each stretch of ordinary text between them.
+const ITEM = /^\[( |x)\] ?(.*)$/;
+const wait = () => { clearTimeout(typing); typing = setTimeout(keepEdit, 800); };
+let rowIds = 0;
+const grow = (box) => { // for browsers that can't size a text box to its words by themselves
+  if (CSS.supports('field-sizing', 'content')) return;
+  box.style.height = 'auto';
+  box.style.height = box.scrollHeight + 'px';
+};
+function textRow(text) {
+  const box = make('textarea');
+  box.rows = 1;
+  box.value = text;
+  box.setAttribute('aria-label', 'Text');
+  box.oninput = () => { grow(box); wait(); };
+  return box;
+}
+function itemRow(text, on = false) {
+  const el = make('div', 'i' + (on ? ' done' : '')), box = textRow(text), tick = tickBox('i-' + rowIds++, on, 'Tick: ' + text);
+  box.setAttribute('aria-label', 'Item');
+  tick.onclick = () => {
+    tick.setAttribute('aria-checked', el.classList.toggle('done'));
+    keepEdit();
+  };
+  box.oninput = () => {
+    // Enter starts the next item, and pasting several lines makes several items.
+    const [first, ...rest] = box.value.split('\n');
+    if (rest.length) {
+      box.value = first;
+      const more = rest.map((t) => itemRow(t));
+      el.after(...more);
+      more.forEach((r) => grow(r.lastChild));
+      more.at(-1).lastChild.focus();
+      more.at(-1).lastChild.setSelectionRange(0, 0);
+    }
+    tick.setAttribute('aria-label', 'Tick: ' + box.value);
+    grow(box);
+    wait();
+  };
+  box.onkeydown = (e) => {
+    if (e.key !== 'Backspace' || box.value) return;
+    e.preventDefault();
+    (el.previousElementSibling?.querySelector('textarea') ?? el.previousElementSibling ?? $('item')).focus();
+    el.remove();
+    wait();
+  };
+  el.append(tick, box);
+  return el;
+}
+function showText(text) {
+  const lines = text.split('\n'), list = lines.some((l) => ITEM.test(l));
+  $('tolist').setAttribute('aria-pressed', list);
+  $('text').hidden = list;
+  $('items').hidden = !list;
+  $('text').value = list ? '' : text;
+  const rows = [];
+  let plain = null;
+  if (list) for (const l of lines) {
+    const m = ITEM.exec(l);
+    if (m) { rows.push(itemRow(m[2], m[1] === 'x')); plain = null; }
+    else if (plain) plain.value += '\n' + l;
+    else rows.push(plain = textRow(l));
+  }
+  $('lines').replaceChildren(...rows);
+  if (list) requestAnimationFrame(() => $('lines').querySelectorAll('textarea').forEach(grow));
+}
+const isList = () => !$('items').hidden;
+const noteText = () => (!isList() ? $('text').value : [...$('lines').children].map((r) =>
+  (r.classList.contains('i') ? `[${r.classList.contains('done') ? 'x' : ' '}] ${r.lastChild.value}` : r.value)).join('\n'));
+$('item').onclick = () => {
+  const r = itemRow('');
+  $('lines').append(r);
+  r.lastChild.focus();
+  r.scrollIntoView({ block: 'nearest' });
+};
+$('tolist').onclick = () => {
+  showText(core('list', { text: noteText(), on: !isList() }));
+  keepEdit();
+};
+
 let opened, typing; // the note as it was when opened, for Undo; the wait before saving
 function fill(n) {
   editing = n;
-  $('text').value = n.text;
+  showText(n.text);
   $('kind').options[0].text = n.picked ? 'Sort it for me' : `${ONE[n.kind]} (automatic)`;
   $('kind').value = n.picked ? n.kind : 'auto';
 }
@@ -174,13 +269,13 @@ function openNote(id) {
   $('text').setSelectionRange(0, 0);
   $('text').scrollTop = 0;
   // On a phone, wait for a tap, so the keyboard doesn't cover what you came to read.
-  if (!matchMedia('(pointer:coarse)').matches) $('text').focus();
+  if (!isList() && !matchMedia('(pointer:coarse)').matches) $('text').focus();
 }
 const picked = (n) => (n.picked ? n.kind : 'auto');
 function keepEdit() {
   clearTimeout(typing);
   if (!editing) return;
-  const text = $('text').value.trim() ? $('text').value : editing.text, now = $('kind').value;
+  const typed = noteText(), text = typed.trim() ? typed : editing.text, now = $('kind').value;
   if (text === editing.text && now === picked(editing)) return;
   const { id } = editing;
   editing = { ...editing, text, picked: now !== 'auto', kind: now === 'auto' ? editing.kind : now };
@@ -191,21 +286,27 @@ function refreshEdit() {
   if (!editing) return;
   const n = core('read', { id: editing.id }), box = $('text');
   if (!n || (n.text === editing.text && picked(n) === picked(editing))) return;
-  const { selectionStart, selectionEnd, scrollTop } = box;
+  const { selectionStart, selectionEnd, scrollTop } = box, listTop = $('items').scrollTop;
+  const all = () => [...$('lines').querySelectorAll('textarea')], at = all().indexOf(document.activeElement);
   fill(n);
+  $('items').scrollTop = listTop;
+  all()[at]?.focus({ preventScroll: true });
   box.setSelectionRange(selectionStart, selectionEnd);
   box.scrollTop = scrollTop;
 }
-$('text').oninput = () => { clearTimeout(typing); typing = setTimeout(keepEdit, 800); };
+$('text').oninput = wait;
 $('kind').onchange = keepEdit;
 $('close').onclick = () => $('edit').close();
 $('edit').onclose = () => {
   if (!editing) return;
+  for (const r of $('lines').querySelectorAll('.i')) if (!r.lastChild.value.trim()) r.remove(); // an emptied item is a removed one
   keepEdit();
-  const old = opened, changed = editing.text !== old.text || picked(editing) !== picked(old);
+  const old = opened, ticks = noteText().split('\n').map((l) => ITEM.exec(l)?.[1]).filter(Boolean);
+  const changed = editing.text !== old.text || picked(editing) !== picked(old);
   editing = null;
   if (!changed) return;
   sync();
+  if (ticks.length && !ticks.includes(' ')) return toast('Everything is ticked', () => put(old.id, { done: true }), 'Move to Done');
   toast('Saved', () => put(old.id, { text: old.text, kind: picked(old) }));
 };
 $('del').onclick = () => {

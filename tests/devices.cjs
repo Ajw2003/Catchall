@@ -100,11 +100,33 @@ const server = http.createServer((req, res) => {
   await phone.locator('.tick').first().click(); await resync(phone); await resync(pc);
   assert.equal((await texts(pc)).length, 6);
   await pc.fill('#q', 'boom'); assert.deepEqual(await pc.locator('.m b').allTextContents(), ['Idea']);
-  await pc.fill('#q', 'grocery'); assert.deepEqual(await texts(pc), ['milk']);
+  await pc.fill('#q', 'grocery'); assert.deepEqual(await texts(pc), ['Shopping list']);
   if (shots) { await phone.evaluate(() => { document.getElementById('toast').hidden = true; }); await phone.screenshot({ path: shots + '/phone.png' }); await pc.screenshot({ path: shots + '/search.png' }); }
   await pc.fill('#q', '');
   if (shots) { await pc.screenshot({ path: shots + '/pc.png' }); await phone.emulateMedia({ colorScheme: 'dark' }); await phone.screenshot({ path: shots + '/dark.png' }); }
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+
+  // A list ticks item by item, on both devices, and Enter adds the next item.
+  await phone.click('text=Shopping list');
+  assert.deepEqual(await phone.locator('.i textarea').evaluateAll((all) => all.map((t) => t.value)), ['milk', 'eggs', 'bread', 'coffee']);
+  await phone.locator('.i .tick').nth(0).click(); await phone.locator('.i .tick').nth(2).click();
+  await phone.locator('.i textarea').last().press('End'); await phone.keyboard.press('Enter'); await phone.keyboard.type('oat milk');
+  await phone.click('#item'); // left empty, so it goes away again
+  if (shots) await phone.screenshot({ path: shots + '/list.png' });
+  await phone.click('#close'); await resync(phone); await resync(pc);
+  const shopping = pc.locator('li.n', { hasText: 'Shopping list' });
+  assert.equal(await shopping.locator('.p').textContent(), 'eggs · coffee · oat milk');
+  assert.match(await shopping.locator('.m').textContent(), /2 of 5 ticked/);
+  if (shots) await pc.screenshot({ path: shots + '/pc-list.png' });
+  await shopping.locator('.open').click();
+  for (const i of [1, 3, 4]) await pc.locator('.i .tick').nth(i).click();
+  await pc.click('#close'); await pc.click('text=Move to Done'); assert.equal(await shopping.count(), 0);
+  await pc.click('#kinds [data-k=done]'); await shopping.locator('.tick').click(); await pc.click('#kinds [data-k=all]');
+  // Any note becomes a checklist and back.
+  await pc.click('text=DropMotion join'); await pc.click('#tolist'); await pc.locator('.i textarea').fill('design it\nbuild it');
+  assert.equal(await pc.locator('.i').count(), 2);
+  await pc.click('#tolist'); assert.equal(await shown(pc), 'DropMotion join screen should show a big code\ndesign it\nbuild it'); await pc.click('#close');
+  await resync(pc);
 
   // A long document: compact in the list, whole when opened, found by a word deep inside.
   const page = 'The knight walked on through the rain and said nothing at all.\n', long = 'Castle story\n\n' + page.repeat(25000) + 'Then the wyvern landed.';
