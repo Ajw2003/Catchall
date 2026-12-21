@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Catchall</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Write it down fast. Find it later.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.github.com https://gist.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#4b45a8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-all" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-bug" viewBox="0 0 24 24"><path d="M8 9a4 4 0 0 1 8 0M7 9h10v5a5 5 0 0 1-10 0zM12 9v10M3 8l4 3M21 8l-4 3M2 14h5M22 14h-5M4 20l4-3M20 20l-4-3"/></symbol>
+  <symbol id="i-idea" viewBox="0 0 24 24"><path d="M9 17c0-3-3-4-3-8a6 6 0 0 1 12 0c0 4-3 5-3 8zM10 21h4"/></symbol>
+  <symbol id="i-shop" viewBox="0 0 24 24"><path d="M3 10h18l-2 10H5zM8 10l3-6M16 10l-3-6M9 14v3M15 14v3"/></symbol>
+  <symbol id="i-todo" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M8 11l4 4 9-10"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM9 11h6M9 15h6"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><path d="M4 12l6 6L20 6"/></symbol>
+</svg>
+<div id="app">
+  <aside>
+    <header><h1>Catchall</h1><button id="sync" type="button"><i></i><span>Starting</span></button></header>
+    <form id="add">
+      <label for="draft">What's on your mind?</label>
+      <textarea id="draft" rows="3" placeholder="A bug, an idea, a shopping list…" autofocus></textarea>
+      <button class="main">Save note</button>
+      <small id="keys">Enter saves. Shift + Enter makes a new line.</small>
+    </form>
+    <nav id="kinds" aria-label="Show"></nav>
+  </aside>
+  <main>
+    <div id="find"><input id="q" type="search" placeholder="Find a note" aria-label="Find a note" autocomplete="off" enterkeyhint="search"></div>
+    <p id="warn" role="alert" hidden></p>
+    <p id="hint" role="status"></p>
+    <div id="list"></div>
+    <button id="more" type="button" hidden>Show older notes</button>
+  </main>
+</div>
+<div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+
+<dialog id="edit" aria-label="Edit note">
+  <textarea id="text" aria-label="Note"></textarea>
+  <label class="row">Sorted as <select id="kind"></select></label>
+  <div class="row"><button id="del" type="button">Delete</button><button id="close" class="main" type="button">Save and close</button></div>
+</dialog>
+
+<dialog id="link" aria-labelledby="link-h">
+  <h2 id="link-h">Sync your devices</h2>
+  <p id="link-msg" role="status"></p>
+  <section id="link-off">
+    <p>Your notes sync through your own GitHub account. You do this once per device.</p>
+    <button id="deck" class="main" type="button" hidden>Use my Focus Deck key</button>
+    <ol>
+      <li><a href="https://github.com/settings/tokens/new?scopes=gist&description=Catchall" target="_blank" rel="noopener">Make a key on GitHub</a>. Only "gist" needs a tick. Set Expiration to "No expiration", then press Generate.</li>
+      <li><label for="key">Paste the key, or a link from your other device</label><input id="key" type="password" autocomplete="off"></li>
+    </ol>
+    <button id="connect" class="main" type="button">Connect</button>
+  </section>
+  <section id="link-on">
+    <p>To add your phone, point its camera at this code. The code holds your key, so don't share it.</p>
+    <button id="show" class="main" type="button">Show the code</button>
+    <div id="code" hidden><svg id="qr" role="img" aria-label="Code that connects another device"></svg><button id="copy" type="button">Copy as a link</button></div>
+    <button id="unlink" type="button">Stop syncing this device</button>
+  </section>
+  <button id="link-close" type="button">Close</button>
+</dialog>
+</body>
+</html>
