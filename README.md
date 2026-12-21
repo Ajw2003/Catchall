@@ -1,5 +1,7 @@
 # Catchall
 
+**Open it: https://ajw2003.github.io/Catchall/**
+
 Write it down fast. Find it later. One list for bugs, ideas, shopping and everything else, sorted for you by plain rules. No AI, no server.
 
 ```
