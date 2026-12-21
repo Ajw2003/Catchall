@@ -8,33 +8,45 @@ const ONE = { bug: 'Bug', idea: 'Idea', shop: 'Shopping', todo: 'To do', note: '
 let kind = 'all', limit = PAGE, editing = null, view;
 
 // ---- Saving on this device ----
+// IndexedDB, because long documents outgrow localStorage's 5 MB.
 
 function warn(text) { $('warn').textContent = text; $('warn').hidden = !text; }
 
-function readSaved() {
-  const saved = localStorage.getItem(NOTES);
-  if (!saved) return;
-  try { core('merge', { file: saved }); } catch (e) {
-    console.error('Saved notes could not be read:', e);
-    localStorage.setItem(`${NOTES}-damaged-${Date.now()}`, saved); // never throw away what we can't read
-    localStorage.removeItem(NOTES);
-    warn('Some notes saved on this device could not be read. A copy was kept, and syncing brings back your synced notes.');
-  }
-}
+const tabs = new BroadcastChannel('catchall');
+const db = new Promise((ok, no) => {
+  const r = indexedDB.open('catchall', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
 
-function save() {
-  try {
-    readSaved(); // another tab may have saved since
-    localStorage.setItem(NOTES, core('file'));
-  } catch (e) {
-    console.error('Saving failed:', e);
-    warn('This device could not save your notes. Keep this page open and copy anything important.');
-  }
+// Takes in what is saved (another tab may have saved since) and, if asked, saves everything.
+async function store(write) {
+  const tx = (await db).transaction('files', 'readwrite'), files = tx.objectStore('files');
+  files.get(NOTES).onsuccess = (e) => {
+    const saved = e.target.result;
+    if (saved !== undefined) {
+      try { core('load', { file: saved }); } catch (err) {
+        console.error('Saved notes could not be read:', err);
+        files.put(saved, `${NOTES}-damaged-${Date.now()}`); // never throw away what we can't read
+        files.delete(NOTES);
+        warn('Some notes saved on this device could not be read. A copy was kept, and syncing brings back your synced notes.');
+      }
+    }
+    if (write) files.put(core('file', { sync: false }), NOTES);
+  };
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onabort = () => no(tx.error); });
+  if (write) tabs.postMessage('saved');
 }
+const save = () => store(true).catch((e) => {
+  console.error('Saving failed:', e);
+  warn('This device could not save your notes. Keep this page open and copy anything important.');
+});
 
-function put(id, change) {
+function put(id, change, upload = true) {
   core('put', { id, now: Date.now(), ...change });
-  save(); draw(); sync();
+  save(); draw();
+  if (upload) sync();
 }
 
 // ---- Drawing ----
@@ -71,13 +83,13 @@ function row(n) {
   badge.append(icon(n.kind));
   const meta = make('span', 'm');
   meta.append(make('b', '', ONE[n.kind]), [n.topic && ` · ${n.topic}`, ` · ${when(n.at)}`].filter(Boolean).join(''));
-  open.append(make('span', 't', n.text), meta);
+  open.append(make('span', 't', n.title), make('span', 'p', n.preview), meta);
   open.id = 'o-' + n.id;
-  open.onclick = () => openNote(n);
+  open.onclick = () => openNote(n.id);
   tick.id = 't-' + n.id;
   tick.setAttribute('role', 'checkbox');
   tick.setAttribute('aria-checked', n.done);
-  tick.setAttribute('aria-label', 'Done: ' + n.text.slice(0, 60));
+  tick.setAttribute('aria-label', 'Done: ' + n.title.slice(0, 60));
   box.append(icon('done'));
   tick.append(box);
   tick.onclick = () => {
@@ -145,26 +157,59 @@ $('add').onsubmit = (e) => {
   $('draft').focus();
 };
 
-// ---- Changing a note ----
+// ---- Reading and changing a note ----
 
-function openNote(n) {
+let opened, typing; // the note as it was when opened, for Undo; the wait before saving
+function fill(n) {
   editing = n;
   $('text').value = n.text;
   $('kind').options[0].text = n.picked ? 'Sort it for me' : `${ONE[n.kind]} (automatic)`;
   $('kind').value = n.picked ? n.kind : 'auto';
+}
+function openNote(id) {
+  opened = core('read', { id });
+  if (!opened) return;
+  fill(opened);
   $('edit').showModal();
+  $('text').setSelectionRange(0, 0);
+  $('text').scrollTop = 0;
+  // On a phone, wait for a tap, so the keyboard doesn't cover what you came to read.
+  if (!matchMedia('(pointer:coarse)').matches) $('text').focus();
 }
+const picked = (n) => (n.picked ? n.kind : 'auto');
 function keepEdit() {
+  clearTimeout(typing);
   if (!editing) return;
-  const old = editing, text = $('text').value.trim() || old.text, was = old.picked ? old.kind : 'auto', now = $('kind').value;
-  if (text === old.text && now === was) return;
-  editing = { ...old, text, picked: now !== 'auto', kind: now === 'auto' ? old.kind : now };
-  put(old.id, { text, kind: now });
-  toast('Saved', () => put(old.id, { text: old.text, kind: was }));
+  const text = $('text').value.trim() ? $('text').value : editing.text, now = $('kind').value;
+  if (text === editing.text && now === picked(editing)) return;
+  const { id } = editing;
+  editing = { ...editing, text, picked: now !== 'auto', kind: now === 'auto' ? editing.kind : now };
+  put(id, { text, kind: now }, false); // the regular sync uploads it, not every pause in typing
 }
+// Another device or tab changed the open note: show the new text, keeping the place.
+function refreshEdit() {
+  if (!editing) return;
+  const n = core('read', { id: editing.id }), box = $('text');
+  if (!n || (n.text === editing.text && picked(n) === picked(editing))) return;
+  const { selectionStart, selectionEnd, scrollTop } = box;
+  fill(n);
+  box.setSelectionRange(selectionStart, selectionEnd);
+  box.scrollTop = scrollTop;
+}
+$('text').oninput = () => { clearTimeout(typing); typing = setTimeout(keepEdit, 800); };
+$('kind').onchange = keepEdit;
 $('close').onclick = () => $('edit').close();
-$('edit').onclose = () => { keepEdit(); editing = null; };
+$('edit').onclose = () => {
+  if (!editing) return;
+  keepEdit();
+  const old = opened, changed = editing.text !== old.text || picked(editing) !== picked(old);
+  editing = null;
+  if (!changed) return;
+  sync();
+  toast('Saved', () => put(old.id, { text: old.text, kind: picked(old) }));
+};
 $('del').onclick = () => {
+  keepEdit();
   const n = editing;
   editing = null;
   $('edit').close();
@@ -199,6 +244,7 @@ const STATES = {
   offline: ['Offline, saved here', 'No connection. Notes are saved here and sync when you are back online.'],
   badkey: ['Key stopped working', 'GitHub no longer accepts this key. Stop syncing this device, then connect with a new key.'],
   denied: ['Key not allowed', 'GitHub refused. The key needs the "gist" permission.'],
+  full: ['Too big to sync', 'All your notes together are over 10 MB, the most GitHub can sync. They are safe on this device. Delete some to sync again.'],
   error: ['Sync problem', 'Sync did not work this time. Your notes are safe on this device and it will try again.'],
 };
 function showState(s) {
@@ -243,14 +289,17 @@ $('copy').onclick = async () => {
 
 // ---- Start ----
 
-readSaved();
+await store(false).catch((e) => {
+  console.error('Opening saved notes failed:', e);
+  warn('This browser would not open your saved notes. Do not rely on notes written here until this message is gone.');
+});
 $('draft').value = localStorage.getItem(DRAFT) || '';
 draw();
-addEventListener('storage', (e) => { if (e.key === NOTES) { readSaved(); draw(); } });
+tabs.onmessage = () => { keepEdit(); store(false).then(() => { draw(); refreshEdit(); }, console.error); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) keepEdit(); else draw(); });
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js').catch((e) => console.error('Offline copy not set up:', e));
-startSync(showState, () => { save(); draw(); });
+startSync(showState, keepEdit, () => { save(); draw(); refreshEdit(); });
 
 function offerLink() {
   if (!location.hash.startsWith('#key=')) return;

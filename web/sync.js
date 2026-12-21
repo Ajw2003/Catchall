@@ -3,7 +3,8 @@ import { core } from './core.js';
 
 const KEY = 'catchall-key', GIST = 'catchall-gist', FILE = 'catchall-notes.json';
 let gist = null, running = null, again = false;
-let tell = () => {}, merged = () => {};
+const MAX = 10e6; // GitHub can't hand back a gist file bigger than 10 MB
+let tell = () => {}, before = () => {}, merged = () => {};
 
 export const getKey = () => localStorage.getItem(KEY);
 export const focusDeckKey = () => localStorage.getItem('focusdeck-github-token');
@@ -34,12 +35,20 @@ async function findGist() {
   return found[0]?.id;
 }
 
-const files = () => ({ [FILE]: { content: core('file') } });
+const wrap = (content) => ({ [FILE]: { content } });
+async function upload(send) {
+  const content = core('file', { sync: true });
+  if (new Blob([content]).size > MAX) throw Object.assign(new Error('Too big for a gist'), { full: true });
+  const answer = await send(wrap(content));
+  core('pushed', { file: content });
+  merged();
+  return answer;
+}
 
 async function once() {
   gist ??= (await findGist()) || localStorage.getItem(GIST);
   if (!gist) {
-    const made = await github('/gists', 'POST', { description: 'Catchall notes (made by the Catchall app)', public: false, files: files() });
+    const made = await upload((files) => github('/gists', 'POST', { description: 'Catchall notes (made by the Catchall app)', public: false, files }));
     gist = (await findGist()) || made.id;
   }
   localStorage.setItem(GIST, gist);
@@ -59,11 +68,12 @@ async function once() {
       if (!raw.ok) throw new Error('GitHub answered ' + raw.status);
       content = await raw.text();
     }
-    const result = core('merge', { file: content }); // throws on a damaged file, so it is never overwritten
+    before(); // take in what is being typed first, so the merge can protect it
+    const result = core('pull', { file: content }); // throws on a damaged file, so it is never overwritten
     behind = result.behind;
     if (result.changed) merged();
   }
-  if (behind) await github('/gists/' + gist, 'PATCH', { files: files() });
+  if (behind) await upload((files) => github('/gists/' + gist, 'PATCH', { files }));
 }
 
 export function sync() {
@@ -77,14 +87,14 @@ export function sync() {
     } catch (e) {
       if (!getKey()) return tell('off'); // disconnected halfway through
       console.error('Sync:', e);
-      tell(e.status === 401 ? 'badkey' : e.status === 403 || e.status === 404 ? 'denied'
+      tell(e.full ? 'full' : e.status === 401 ? 'badkey' : e.status === 403 || e.status === 404 ? 'denied'
         : !navigator.onLine || e instanceof TypeError ? 'offline' : 'error');
     } finally { running = null; }
   })();
 }
 
-export function startSync(onState, onMerged) {
-  tell = onState; merged = onMerged;
+export function startSync(onState, beforeMerge, onMerged) {
+  tell = onState; before = beforeMerge; merged = onMerged;
   addEventListener('online', sync);
   document.addEventListener('visibilitychange', () => document.hidden || sync());
   setInterval(() => document.hidden || sync(), 20000);

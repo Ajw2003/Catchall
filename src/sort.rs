@@ -57,6 +57,49 @@ const FOOD: &str = "milk egg bread butter cheese yogurt yoghurt cream chicken be
     toothpaste deodorant detergent sponge napkin tissue towel toilet paper foil battery batteries \
     lightbulb diaper litter kibble";
 
+/// Notes with more words than this are sorted by their title.
+const LONG: usize = 40;
+/// How many letters of a title or preview the list gets. The page trims it further to fit.
+const SHORT: usize = 240;
+
+/// The first line with anything on it.
+fn title(text: &str) -> &str {
+    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+}
+
+/// The title and a preview: the lines after it or, in a search, the line that matched.
+pub fn summary(text: &str, q: &str) -> (String, String) {
+    let q = clean(q);
+    let find = |line: &str| {
+        let line = clean(line);
+        q.split_whitespace().find_map(|w| line.find(w).map(|at| line[..at].chars().count()))
+    };
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let title = lines.next().unwrap_or("");
+    let hit = [title].into_iter().chain(lines.clone()).find_map(|l| find(l).map(|at| (l, at)));
+    let preview = match hit {
+        Some((line, at)) if line != title || at > SHORT / 2 => {
+            let from = at.saturating_sub(30);
+            let dots = if from > 0 { "\u{2026}" } else { "" };
+            dots.chars().chain(line.chars().skip(from)).take(SHORT).collect()
+        }
+        _ => {
+            let mut out = String::new();
+            for l in lines {
+                if !out.is_empty() {
+                    out.push_str(" \u{b7} ");
+                }
+                out.extend(l.chars().take(SHORT));
+                if out.chars().count() >= SHORT {
+                    break;
+                }
+            }
+            out
+        }
+    };
+    (title.chars().take(SHORT).collect(), preview)
+}
+
 /// Lowercase, with phone-keyboard apostrophes made plain.
 pub fn clean(text: &str) -> String {
     text.to_lowercase().replace('\u{2019}', "'")
@@ -72,7 +115,9 @@ fn listed(list: &str, word: &str) -> bool {
 }
 
 pub fn kind_of(text: &str) -> Kind {
-    let text = clean(text);
+    // In a long document almost any word turns up somewhere, so only its title counts.
+    let long = words(text).nth(LONG).is_some();
+    let text = clean(if long { title(text) } else { text });
     let words: Vec<&str> = words(&text).collect();
     let food = words.iter().filter(|w| listed(FOOD, w)).count();
     if (food >= 2 && food * 3 >= words.len()) || (food == 1 && words.len() <= 2) {
@@ -95,7 +140,7 @@ pub fn kind_of(text: &str) -> Kind {
 pub fn topics<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, String> {
     let mut found = HashMap::new();
     for text in texts {
-        for w in words(text) {
+        for w in words(text).take(LONG) {
             let camel = w.chars().zip(w.chars().skip(1)).any(|(a, b)| a.is_lowercase() && b.is_uppercase());
             if camel && w.chars().next().is_some_and(char::is_uppercase) {
                 found.entry(w.to_lowercase()).or_insert_with(|| w.to_string());
@@ -106,7 +151,7 @@ pub fn topics<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, Strin
 }
 
 pub fn topic_of<'t>(text: &str, topics: &'t HashMap<String, String>) -> Option<&'t String> {
-    words(text).find_map(|w| topics.get(&w.to_lowercase()))
+    words(text).take(LONG).find_map(|w| topics.get(&w.to_lowercase()))
 }
 
 /// Every word of the search must be in the note, in any order. `close` forgives typos.
@@ -159,5 +204,17 @@ mod tests {
         ] {
             assert_eq!(kind_of(text), kind, "{text}");
         }
+        let long = format!("Boss concept\n{}", "the crash was broken, buy milk. ".repeat(50));
+        assert_eq!(kind_of(&long), Idea, "a long document goes by its title");
+    }
+
+    #[test]
+    fn titles_and_previews() {
+        let doc = format!("\n  Chapter one \n\nIt was late.\n{}The Dragon woke.", "Rain fell. ".repeat(100));
+        let (title, preview) = summary(&doc, "");
+        assert_eq!(title, "Chapter one");
+        assert!(preview.starts_with("It was late. \u{b7} Rain") && preview.chars().count() < 600);
+        assert!(summary(&doc, "dragon").1.contains("The Dragon woke."), "a search shows where it matched");
+        assert_eq!(summary("one line", "line"), ("one line".into(), "".into()));
     }
 }

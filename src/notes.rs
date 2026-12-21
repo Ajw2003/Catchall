@@ -26,6 +26,22 @@ struct File {
     app: String,
     v: u32,
     notes: Vec<Note>,
+    /// Only in this device's own copy: see `Store::synced`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    synced: BTreeMap<String, u64>,
+}
+
+fn open(file: &str) -> Result<File, String> {
+    let file: File = serde_json::from_str(file).map_err(|e| e.to_string())?;
+    if file.app != "catchall" || file.v != 1 {
+        return Err("not a file this version of Catchall can read".into());
+    }
+    Ok(file)
+}
+
+/// The newest copy ranks highest. On an exact tie any fixed rule works, as long as both devices agree.
+fn rank(n: &Note) -> (u64, bool, bool, &str, Option<Kind>) {
+    (n.rev, n.del, n.done, &n.text, n.kind)
 }
 
 #[derive(Deserialize, Default)]
@@ -42,6 +58,9 @@ pub struct Patch {
 #[derive(Default)]
 pub struct Store {
     notes: BTreeMap<String, Note>,
+    /// The version of each note last seen in the gist. A note that differs from it on both
+    /// sides was edited on two devices at once.
+    synced: BTreeMap<String, u64>,
 }
 
 impl Store {
@@ -74,32 +93,73 @@ impl Store {
         }
     }
 
-    /// Adds another copy's notes. Returns (our notes changed, the other copy is missing something).
-    /// A file that can't be read changes nothing.
-    pub fn merge(&mut self, file: &str) -> Result<(bool, bool), String> {
-        let file: File = serde_json::from_str(file).map_err(|e| e.to_string())?;
-        if file.app != "catchall" || file.v != 1 {
-            return Err("not a file this version of Catchall can read".into());
+    /// Every way of taking in notes: a file that can't be read changes nothing.
+    pub fn load(&mut self, file: &str) -> Result<(), String> {
+        let file = open(file)?;
+        for n in file.notes {
+            self.take(n);
         }
-        let theirs: BTreeMap<String, Note> = file.notes.into_iter().map(|n| (n.id.clone(), n)).collect();
+        for (id, rev) in file.synced {
+            let known = self.synced.entry(id).or_default();
+            *known = rev.max(*known);
+        }
+        Ok(())
+    }
+
+    /// Returns (our notes changed, the gist is missing something).
+    pub fn pull(&mut self, file: &str) -> Result<(bool, bool), String> {
+        let theirs: BTreeMap<String, Note> = open(file)?.notes.into_iter().map(|n| (n.id.clone(), n)).collect();
         let mut changed = false;
         for (id, n) in &theirs {
-            // On an exact tie any fixed rule works, as long as both devices pick the same copy.
-            let rank = |n: &Note| (n.rev, n.del, n.done, n.text.clone(), n.kind);
-            if self.notes.get(id).is_none_or(|ours| rank(n) > rank(ours)) {
-                self.notes.insert(id.clone(), n.clone());
-                changed = true;
+            if let Some(ours) = self.notes.get(id) {
+                let known = self.synced.get(id).copied();
+                let both_edited = known != Some(ours.rev) && known != Some(n.rev) && ours.text != n.text;
+                let older = if rank(n) > rank(ours) { ours } else { n };
+                if both_edited && !older.del {
+                    // Keep the older writing too. Both devices give this copy the same id, so it appears once.
+                    let copy = Note {
+                        id: format!("{id}-{}", older.rev),
+                        text: format!("Other version: {}", older.text),
+                        done: false,
+                        ..older.clone()
+                    };
+                    changed |= self.take(copy);
+                }
             }
+            changed |= self.take(n.clone());
+            self.synced.insert(id.clone(), n.rev);
         }
         Ok((changed, self.notes != theirs))
     }
 
-    pub fn file(&self) -> String {
-        let file = File { app: "catchall".into(), v: 1, notes: self.notes.values().cloned().collect() };
+    pub fn pushed(&mut self, file: &str) -> Result<(), String> {
+        self.synced = open(file)?.notes.into_iter().map(|n| (n.id, n.rev)).collect();
+        Ok(())
+    }
+
+    /// Keeps the newer copy. True if that was the one coming in.
+    fn take(&mut self, n: Note) -> bool {
+        let newer = self.notes.get(&n.id).is_none_or(|ours| rank(&n) > rank(ours));
+        if newer {
+            self.notes.insert(n.id.clone(), n);
+        }
+        newer
+    }
+
+    pub fn file(&self, sync: bool) -> String {
+        let synced = if sync { BTreeMap::new() } else { self.synced.clone() };
+        let file = File { app: "catchall".into(), v: 1, notes: self.notes.values().cloned().collect(), synced };
         serde_json::to_string(&file).unwrap_or_default()
     }
 
-    /// The notes to show, newest first, and how many of each kind are open.
+    pub fn read(&self, id: &str) -> Value {
+        self.notes.get(id).filter(|n| !n.del).map_or(Value::Null, |n| {
+            let kind = n.kind.unwrap_or_else(|| sort::kind_of(&n.text));
+            json!({"id": n.id, "text": n.text, "kind": kind.name(), "picked": n.kind.is_some()})
+        })
+    }
+
+    /// A title and a short preview of each note to show, newest first, and how many of each kind are open.
     pub fn view(&self, q: &str, kind: &str) -> Value {
         let mut live: Vec<&Note> = self.notes.values().filter(|n| !n.del).collect();
         live.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
@@ -121,10 +181,11 @@ impl Store {
             }
         }
 
-        let hay: Vec<String> = rows.iter().map(|(n, k, _)| format!("{} {}", sort::clean(&n.text), k.also())).collect();
-        let hits = |close: bool| -> Vec<usize> { (0..rows.len()).filter(|&i| sort::matches(&hay[i], q, close)).collect() };
+        let searching = !q.trim().is_empty();
+        let hay: Vec<String> = rows.iter().filter(|_| searching).map(|(n, k, _)| format!("{} {}", sort::clean(&n.text), k.also())).collect();
+        let hits = |close: bool| -> Vec<usize> { (0..rows.len()).filter(|&i| !searching || sort::matches(&hay[i], q, close)).collect() };
         let mut found = hits(false);
-        let close = found.is_empty() && !q.trim().is_empty();
+        let close = found.is_empty() && searching;
         if close {
             found = hits(true);
         }
@@ -132,8 +193,9 @@ impl Store {
             .iter()
             .map(|&i| {
                 let (n, k, topic) = &rows[i];
-                json!({"id": n.id, "text": n.text, "at": n.at, "done": n.done, "kind": k.name(),
-                       "picked": n.kind.is_some(), "topic": topic})
+                let (title, preview) = sort::summary(&n.text, q);
+                json!({"id": n.id, "title": title, "preview": preview, "at": n.at, "done": n.done,
+                       "kind": k.name(), "topic": topic})
             })
             .collect();
         json!({"notes": notes, "counts": counts, "close": close && !found.is_empty()})
@@ -155,37 +217,57 @@ mod tests {
     fn two_devices_end_up_the_same_and_the_newest_edit_wins() {
         let (mut pc, mut phone) = (Store::default(), Store::default());
         put(&mut pc, "a", 1, "first");
-        phone.merge(&pc.file()).unwrap();
-        put(&mut pc, "a", 5, "from pc");
+        phone.pull(&pc.file(true)).unwrap();
+        pc.pushed(&pc.file(true)).unwrap();
         put(&mut phone, "a", 9, "from phone");
         put(&mut phone, "b", 9, "only on phone");
-        assert_eq!(pc.merge(&phone.file()), Ok((true, false)));
-        assert_eq!(phone.merge(&pc.file()), Ok((false, false)));
+        assert_eq!(pc.pull(&phone.file(true)), Ok((true, false)));
+        assert_eq!(phone.pull(&pc.file(true)), Ok((false, false)));
         assert_eq!(pc.notes, phone.notes);
         assert_eq!(pc.notes["a"].text, "from phone");
+    }
+
+    #[test]
+    fn writing_on_two_devices_at_once_keeps_both_versions() {
+        let (mut pc, mut phone) = (Store::default(), Store::default());
+        put(&mut pc, "a", 1, "first");
+        phone.pull(&pc.file(true)).unwrap();
+        pc.pushed(&pc.file(true)).unwrap();
+        put(&mut pc, "a", 5, "a page from the pc");
+        put(&mut phone, "a", 9, "a page from the phone");
+        // What each device remembers survives closing the app.
+        let mut reopened = Store::default();
+        reopened.load(&pc.file(false)).unwrap();
+        reopened.pull(&phone.file(true)).unwrap();
+        phone.pull(&reopened.file(true)).unwrap();
+        reopened.pull(&phone.file(true)).unwrap();
+        assert_eq!(reopened.notes, phone.notes);
+        let texts: Vec<&str> = phone.notes.values().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["a page from the phone", "Other version: a page from the pc"]);
     }
 
     #[test]
     fn a_deleted_note_stays_deleted_even_if_this_clock_is_behind() {
         let (mut pc, mut phone) = (Store::default(), Store::default());
         put(&mut pc, "a", 1000, "secret");
-        phone.merge(&pc.file()).unwrap();
+        phone.pull(&pc.file(true)).unwrap();
+        pc.pushed(&pc.file(true)).unwrap();
         phone.put(Patch { id: "a".into(), now: 10, del: Some(true), ..Default::default() });
-        phone.merge(&pc.file()).unwrap();
-        pc.merge(&phone.file()).unwrap();
+        phone.pull(&pc.file(true)).unwrap();
+        pc.pull(&phone.file(true)).unwrap();
         assert!(ids(&phone.view("", "all")).is_empty() && ids(&pc.view("", "all")).is_empty());
-        assert!(!pc.file().contains("secret"));
+        assert!(!pc.file(false).contains("secret"));
     }
 
     #[test]
     fn a_damaged_or_foreign_file_changes_nothing() {
         let mut s = Store::default();
         put(&mut s, "a", 1, "keep me");
-        let before = s.file();
+        let before = s.file(false);
         for bad in ["", "undefined", "{}", r#"{"app":"catchall","v":2,"notes":[]}"#] {
-            assert!(s.merge(bad).is_err());
+            assert!(s.load(bad).is_err() && s.pull(bad).is_err() && s.pushed(bad).is_err());
         }
-        assert_eq!(s.file(), before);
+        assert_eq!(s.file(false), before);
     }
 
     #[test]

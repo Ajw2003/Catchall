@@ -29,16 +29,27 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch();
   const open = async (options, to = url) => {
     const ctx = await browser.newContext(options), page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
     page.on('pageerror', (e) => { console.error(e); process.exitCode = 1; });
     await ctx.route('https://api.github.com/**', github);
     await page.goto(to);
     return page;
   };
+  const shown = (p) => p.locator('#text').inputValue();
   const block = { serviceWorkers: 'block' };
   const add = async (p, text) => { await p.fill('#draft', text); await p.click('#add button'); };
   const texts = (p) => p.locator('.t').allTextContents();
   const synced = (p) => p.waitForSelector('#sync[data-s=ok]');
   const resync = async (p) => { await p.evaluate(() => dispatchEvent(new Event('online'))); await synced(p); await p.waitForTimeout(300); };
+
+  // With no network at all, the app opens and saves.
+  const offline = (async () => {
+  const off = await open({});
+  await off.evaluate(() => navigator.serviceWorker.ready); await off.reload();
+  await off.context().setOffline(true); await off.reload();
+  await add(off, 'written offline'); await off.reload();
+  assert.deepEqual(await texts(off), ['written offline']);
+  })();
 
   const pc = await open({ ...block, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
   assert.equal(await pc.evaluate(() => document.activeElement.id), 'draft', 'ready to type on open');
@@ -78,11 +89,37 @@ const server = http.createServer((req, res) => {
   await phone.locator('.tick').first().click(); await resync(phone); await resync(pc);
   assert.equal((await texts(pc)).length, 6);
   await pc.fill('#q', 'boom'); assert.deepEqual(await pc.locator('.m b').allTextContents(), ['Idea']);
-  await pc.fill('#q', 'grocery'); assert.deepEqual(await texts(pc), ['milk\neggs\nbread\ncoffee']);
-  if (shots) { await phone.waitForSelector('#toast', { state: 'hidden', timeout: 10000 }); await phone.screenshot({ path: shots + '/phone.png' }); await pc.screenshot({ path: shots + '/search.png' }); }
+  await pc.fill('#q', 'grocery'); assert.deepEqual(await texts(pc), ['milk']);
+  if (shots) { await phone.evaluate(() => { document.getElementById('toast').hidden = true; }); await phone.screenshot({ path: shots + '/phone.png' }); await pc.screenshot({ path: shots + '/search.png' }); }
   await pc.fill('#q', '');
   if (shots) { await pc.screenshot({ path: shots + '/pc.png' }); await phone.emulateMedia({ colorScheme: 'dark' }); await phone.screenshot({ path: shots + '/dark.png' }); }
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+
+  // A long document: compact in the list, whole when opened, found by a word deep inside.
+  const page = 'The knight walked on through the rain and said nothing at all.\n', long = 'Castle story\n\n' + page.repeat(25000) + 'Then the wyvern landed.';
+  assert.ok(long.length > 1.5e6);
+  await pc.fill('#draft', 'Castle story'); await pc.keyboard.press('Enter');
+  await pc.click('text=Castle story'); await pc.evaluate((v) => { const t = document.getElementById('text'); t.value = v; t.dispatchEvent(new Event('input')); }, long);
+  let t = Date.now(); await pc.click('#close'); await synced(pc); console.log('1.5 MB document saved and synced in', Date.now() - t, 'ms');
+  assert.ok((await pc.locator('li.n').first().boundingBox()).height < 150, 'long notes stay compact');
+  t = Date.now(); await pc.fill('#q', 'wyvern'); console.log('searched in', Date.now() - t, 'ms');
+  assert.deepEqual(await pc.locator('.p').allTextContents(), ['Then the wyvern landed.']);
+  await pc.fill('#q', ''); await resync(phone); await phone.click('text=Castle story'); assert.equal(await shown(phone), long);
+
+  // The phone has it open while the PC changes it: the phone follows along.
+  await pc.click('text=Castle story'); await pc.fill('#text', 'Castle story\nshorter draft\nline three'); await pc.click('#close'); await resync(pc); await resync(phone);
+  assert.equal(await shown(phone), 'Castle story\nshorter draft\nline three');
+  if (shots) await phone.screenshot({ path: shots + '/open.png' });
+  // Both type in it at once: both versions survive, on both devices.
+  await phone.fill('#text', 'Castle story\nphone ending'); await pc.click('text=Castle story'); await pc.fill('#text', 'Castle story\npc ending');
+  await phone.click('#close'); await synced(phone); await pc.click('#close'); await resync(pc); await resync(phone); await resync(pc);
+  for (const p of [pc, phone]) {
+    const both = await p.locator('li.n', { hasText: 'Castle story' }).allInnerTexts();
+    assert.equal(both.length, 2); assert.ok(both.join().includes('phone ending') && both.join().includes('pc ending'));
+  }
+  // Typing is saved without closing the note.
+  await pc.click('text=Other version'); await pc.fill('#text', 'kept while typing'); await pc.waitForTimeout(1200); await pc.reload(); await synced(pc);
+  await pc.click('text=kept while typing'); if (shots) await pc.screenshot({ path: shots + '/pc-open.png' }); await pc.click('#close');
 
   // Quiet when nothing changed, and a damaged gist is never overwritten.
   let before = patches; await resync(pc); assert.equal(patches, before);
@@ -92,17 +129,13 @@ const server = http.createServer((req, res) => {
   gists[0].files = good; await resync(pc); assert.equal(gists.length, 1);
 
   // Damaged notes on the device: kept aside, not lost, and sync restores the rest.
-  await pc.evaluate(() => localStorage.setItem('catchall-notes', 'undefined')); await pc.reload(); await synced(pc);
-  await pc.waitForFunction(() => document.querySelectorAll('.t').length === 7);
-  assert.ok(await pc.evaluate(() => Object.keys(localStorage).some((k) => k.includes('damaged'))));
+  const files = (p, run) => p.evaluate((run) => new Promise((ok) => { indexedDB.open('catchall').onsuccess = (e) => {
+    const s = e.target.result.transaction('files', 'readwrite').objectStore('files'); (run ? s.put(run, 'catchall-notes') : s.getAllKeys()).onsuccess = (e) => ok(e.target.result); }; }), run);
+  await files(pc, 'undefined'); await pc.reload(); await synced(pc);
+  await pc.waitForFunction(() => document.querySelectorAll('.t').length === 9);
+  assert.ok((await files(pc)).some((k) => k.includes('damaged')));
 
-  // With no network at all, the app opens and saves.
-  const off = await open({});
-  await off.evaluate(() => navigator.serviceWorker.ready); await off.reload();
-  await off.context().setOffline(true); server.closeAllConnections(); await off.reload();
-  await add(off, 'written offline'); await off.reload();
-  assert.deepEqual(await texts(off), ['written offline']);
-
+  await offline;
   console.log('All device checks passed');
   await browser.close(); server.close();
 })().catch((e) => { console.error(e); process.exit(1); });

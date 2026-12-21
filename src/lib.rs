@@ -12,10 +12,17 @@ use std::cell::RefCell;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Op {
-    Merge { file: String },
+    /// Adds notes saved by this device, maybe from another tab.
+    Load { file: String },
+    /// Adds notes from the gist.
+    Pull { file: String },
+    /// The gist now holds exactly this file.
+    Pushed { file: String },
     Put(Patch),
     View { q: String, kind: String },
-    File,
+    Read { id: String },
+    /// `sync` is the gist's version, without this device's sync notes.
+    File { sync: bool },
     Qr { text: String },
 }
 
@@ -27,13 +34,16 @@ thread_local! {
 fn run(input: &[u8]) -> Result<Value, String> {
     let op: Op = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     STORE.with_borrow_mut(|s| match op {
-        Op::Merge { file } => s.merge(&file).map(|(changed, behind)| json!({"changed": changed, "behind": behind})),
+        Op::Load { file } => s.load(&file).map(|()| Value::Null),
+        Op::Pull { file } => s.pull(&file).map(|(changed, behind)| json!({"changed": changed, "behind": behind})),
+        Op::Pushed { file } => s.pushed(&file).map(|()| Value::Null),
+        Op::Read { id } => Ok(s.read(&id)),
         Op::Put(patch) => {
             s.put(patch);
             Ok(Value::Null)
         }
         Op::View { q, kind } => Ok(s.view(&q, &kind)),
-        Op::File => Ok(Value::String(s.file())),
+        Op::File { sync } => Ok(Value::String(s.file(sync))),
         Op::Qr { text } => qr(&text),
     })
 }
